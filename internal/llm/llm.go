@@ -6,26 +6,46 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"strings"
 )
 
 type Enricher struct {
 	apiKey string
 	model  string
 	client *http.Client
+
 }
 
 type Enrichment struct {
-	Summary        string `json:"summary"`
-	Mitigation     string `json:"mitigation"`
-	Classification string `json:"classification"`
+    Summary        string    `json:"summary"`
+    Mitigation     FlexString `json:"mitigation"`
+    Classification string    `json:"classification"`
 }
-
 func NewEnricher(apiKey, model string) *Enricher {
 	return &Enricher{
 		apiKey: apiKey,
 		model:  model,
 		client: &http.Client{Timeout: 30 * time.Second},
 	}
+}
+
+// FlexString can be unmarshaled from a string or an array of strings.
+type FlexString string
+
+func (fs *FlexString) UnmarshalJSON(b []byte) error {
+    // Try string first
+    var s string
+    if err := json.Unmarshal(b, &s); err == nil {
+        *fs = FlexString(s)
+        return nil
+    }
+    // Try array of strings
+    var arr []string
+    if err := json.Unmarshal(b, &arr); err == nil {
+        *fs = FlexString(strings.Join(arr, "\n"))
+        return nil
+    }
+    return fmt.Errorf("cannot unmarshal %s into FlexString", string(b))
 }
 
 func (e *Enricher) Enrich(alertJSON string) (*Enrichment, error) {
