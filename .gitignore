@@ -1,3 +1,2 @@
-config.py
-venv
-__pycache__
+config.yaml
+go.sum
