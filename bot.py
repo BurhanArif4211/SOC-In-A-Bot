@@ -23,6 +23,8 @@ async def process_alerts():
 
     logger.info("Starting alert processor...")
     while not bot.is_closed():
+        monitor.base_url = 'http://192.168.1.253:8338'
+
         new_events = await monitor.get_new_events()
         for event in new_events:
             # Call LLM to get summary/mitigation
