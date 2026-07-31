@@ -2,25 +2,32 @@
 
 An LLM powered Discord bot that enriches SIEM alert data with additional insights and mitigation guides.
 
+![ bot output on discord 1 ](https://github.com/BurhanArif4211/soc-in-a-bot/raw/main/img/img2.png)
+![ bot output on discord 2 ](https://github.com/BurhanArif4211/soc-in-a-bot/raw/main/img/img1.png)
+
 # Basic Purpose:
-- The bot lives on a Private server we are truing to monitor and protect.
-- Triggers whenever a Security Event is reported by SIEM/IDS (suricata in this case).
+- The bot lives on a Private server we are trying to monitor and protect.
+- Triggers whenever a Security Event is reported by SIEM/IDS ([suricata](https://github.com/OISF/suricata) in this case).
 - Takes all SIEM info and gives the context to AI Model/LLM to generate a Summary and mitigation guide on the alert.
 - Sends a formatted message to discord.
 - In future, 
     - we could add an option to elaborate further on a reported message through discord directly.
     - The bot currently broadcasts the alerts to all added channels. Might change this later
 
-# Problems:
+# Problems Encountered & Solved:
 - The Suricata IDS writes the eve.json and the bot listens to the updates using tail. 
 - For every single event, even though if the event is linked to a single alert, the message was being sent. 
 - So we had to use an aggregator pattern here to aggregate compounded events and send only one message per alert.
 - This approach saves us alot of bandwidth and reduced the alert channel flooding issue.
 
+# Optional Evebox WebUI for event viewing:
+![EveBox event viewer image ](https://github.com/BurhanArif4211/soc-in-a-bot/raw/main/img/siem-log.png)
+
 # Flow of Use
 - Install, configure Suricata IDS-mode on a machine.
 - Install evebox optionally to view the event logs created by suricata.
 - Create or edit `config.yaml` in the same directory as the executable, Add enviroment variable:
+
 ```yaml
 suricata_log_path: "/var/log/suricata/eve.json" # look up where your eve.json lives
 discord_token : ""
@@ -58,10 +65,11 @@ go build -o soc-in-a-bot-0.0.1 ./cmd/soc-in-a-bot/main.go
 
 # VPS Startup checklist for demonstration:
 `(specific to my private machine)`
-```bash
-ssh bur@<machine_ip> -p 69 -i .\.ssh\boss  
 
-sudo systemctl start suricata 
+```bash
+ssh bur@192.168.1.253 -p 69 -i .\.ssh\boss  
+
+sudo systemctl start suricata
 sudo systemctl start httpd # local static html webserver
 # Good looking WebUI to view the events from eve.json
 sudo evebox server --sqlite /var/log/suricata/eve.json --host 0.0.0.0
@@ -70,3 +78,5 @@ cd soc-in-a-bot && ./soc-in-a-bot # actual go binary for running the bot
 
 # TODOs / Lessons Learned:
 - [ ] ENIP protocol uses IP stack to communicate with industrial, high availability equipment's like PLCs
+
+Be Realistic
