@@ -1,13 +1,14 @@
 package main
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/burhanarif4211/soc-in-a-bot/internal/aggregator"
 	"github.com/burhanarif4211/soc-in-a-bot/internal/config"
+
 	"github.com/burhanarif4211/soc-in-a-bot/internal/db"
 	"github.com/burhanarif4211/soc-in-a-bot/internal/discord"
 	"github.com/burhanarif4211/soc-in-a-bot/internal/llm"
@@ -42,12 +43,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Start watcher
+	// Start watcher (raw alerts)
 	alertCh, err := watcher.Start(cfg.SuricataLogPath, cfg.MinSeverity)
 	if err != nil {
 		slog.Error("failed to start log watcher", "error", err)
 		os.Exit(1)
 	}
+
+	// Init aggregator
+	agg := aggregator.NewAggregator(cfg.AggregationWindowSec)
 
 	// Init enricher
 	enr := llm.NewEnricher(cfg.OpenRouterAPIKey, cfg.OpenRouterModel)
@@ -66,17 +70,24 @@ func main() {
 
 	slog.Info("SOC Bot is running. Press Ctrl+C to stop.")
 
-	// Start pipeline in a goroutine
-	_, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// Feed raw alerts into aggregator (goroutine)
 	go func() {
-		pipeline.Run(alertCh, enr, bot, database)
+		for alert := range alertCh {
+			agg.ProcessAlert(alert)
+		}
 	}()
+
+	// Start pipeline consuming aggregated alerts (goroutine)
+	go pipeline.Run(agg.Output(), enr, bot, database)
 
 	// Wait for shutdown signal
 	sc := make(chan os.Signal, 1)
 	signal.Notify(sc, syscall.SIGINT, syscall.SIGTERM)
 	<-sc
+
 	slog.Info("Shutting down...")
-	cancel()
+	// Graceful stop: close the raw alert channel? Actually, watcher.Start doesn't return a closer.
+	// We can just exit; goroutines will stop when main exits.
+	// Optionally call agg.Shutdown() to flush pending groups, but not strictly necessary.
+	agg.Shutdown()
 }

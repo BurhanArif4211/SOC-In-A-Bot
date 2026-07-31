@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/burhanarif4211/soc-in-a-bot/internal/aggregator"
 	"github.com/burhanarif4211/soc-in-a-bot/internal/db"
 
 	"github.com/burhanarif4211/soc-in-a-bot/internal/discord"
 	"github.com/burhanarif4211/soc-in-a-bot/internal/llm"
-	"github.com/burhanarif4211/soc-in-a-bot/internal/watcher"
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -36,23 +36,17 @@ func shouldEnrich(signature string) bool {
 	return true
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
-		return s
-	}
-	return s[:max-3] + "..."
-}
+func Run(aggOutput <-chan aggregator.AggregatedAlert, enr *llm.Enricher, bot *discord.Bot, db *db.DB) {
 
-func Run(alertCh <-chan watcher.Alert, enr *llm.Enricher, bot *discord.Bot, db *db.DB) {
-	for alert := range alertCh {
-		alertBytes, err := json.Marshal(alert.Raw)
-		if err != nil {
-			slog.Error("failed to marshal alert", "error", err)
-			continue
-		}
+	for aggAlert := range aggOutput {
+		// Use the first alert's raw data for enrichment (all similar)
+		alert := aggAlert.FirstAlert
+		alertBytes, _ := json.Marshal(alert.Raw)
 		alertJSON := string(alertBytes)
 
-		var enrichment *llm.Enrichment
+		// Enrich via LLM (only once per group)
+		enrichment, err := enr.Enrich(alertJSON)
+
 		if alert.Severity == 1 && shouldEnrich(alert.Signature) {
 			enrichment, err = enr.Enrich(alertJSON)
 			if err != nil {
@@ -85,65 +79,56 @@ func Run(alertCh <-chan watcher.Alert, enr *llm.Enricher, bot *discord.Bot, db *
 			destIP = "unknown"
 		}
 
-		srcPort := getInt(alert.Raw, "src_port")
-		destPort := getInt(alert.Raw, "dest_port")
-		proto := getString(alert.Raw, "proto")
-		category := getString(alert.Raw, "alert", "category")
+		// srcPort := getInt(alert.Raw, "src_port")
+		// destPort := getInt(alert.Raw, "dest_port")
+		// proto := getString(alert.Raw, "proto")
+		// category := getString(alert.Raw, "alert", "category")
 
 		// Build metadata string (compact one-liner)
 		meta := fmt.Sprintf(
 			"**ID:** %s | **Proto:** %s | **Category:** %s\n**Source:** %s:%d → **Dest:** %s:%d",
-			sigID, proto, category, srcIP, srcPort, destIP, destPort,
+			aggAlert.SignatureID, getString(alert.Raw, "proto"), getString(alert.Raw, "alert", "category"),
+			getString(alert.Raw, "src_ip"), getInt(alert.Raw, "src_port"),
+			getString(alert.Raw, "dest_ip"), getInt(alert.Raw, "dest_port"),
 		)
+		// Add repetition info
+		repeatInfo := ""
+		if aggAlert.Count > 1 {
+			repeatInfo = fmt.Sprintf("\n⚠️ This alert repeated **%d times** in the last %.0f seconds.", aggAlert.Count, time.Since(aggAlert.FirstTime).Seconds())
+		}
+		// mitigation := string(enrichment.Mitigation)
 
-		mitigation := string(enrichment.Mitigation)
 		// Build embed
 		embed := &discordgo.MessageEmbed{
 			Title:       fmt.Sprintf("🚨 %s", alert.Signature),
-			Description: enrichment.Summary,
+			Description: enrichment.Summary + repeatInfo,
 			Color:       colorForClassification(enrichment.Classification),
 			Fields: []*discordgo.MessageEmbedField{
-				{
-					Name:   "📋 Metadata",
-					Value:  meta,
-					Inline: false,
-				},
-				{
-					Name:   "🛡️ Mitigations",
-					Value:  mitigation,
-					Inline: false,
-				},
-				{
-					Name:   "🏷️ Classification",
-					Value:  enrichment.Classification,
-					Inline: true,
-				},
-				{
-					Name:   "⚠️ Severity",
-					Value:  fmt.Sprintf("%d", alert.Severity),
-					Inline: true,
-				},
+				{Name: "📋 Metadata", Value: meta, Inline: false},
+				{Name: "🛡️ Mitigation", Value: string(enrichment.Mitigation), Inline: false},
+				{Name: "🏷️ Classification", Value: enrichment.Classification, Inline: true},
+				{Name: "⚠️ Severity", Value: fmt.Sprintf("%d", alert.Severity), Inline: true},
 			},
 			Footer:    &discordgo.MessageEmbedFooter{Text: "Suricata SOC Bot"},
-			Timestamp: alert.Timestamp,
+			Timestamp: aggAlert.LastTime.Format(time.RFC3339),
 		}
 
-		// Prepare file attachment
+		// File attachment (use first alert JSON)
 		alertJSONBytes, _ := json.MarshalIndent(alert.Raw, "", "  ")
 		fileName := fmt.Sprintf("alert_%s_%d.json", strings.ReplaceAll(alert.Signature, " ", "_"), time.Now().Unix())
 		reader := bytes.NewReader(alertJSONBytes)
+
 		guildChannels, err := db.GetAllAlertChannels()
-		if err != nil {
-			slog.Error("failed to retrieve alert channels", "error", err)
-			continue // skip this alert
+		if err != nil { /* log and continue */
 		}
+
 		enrichData := &discord.EnrichmentData{
 			Summary:        enrichment.Summary,
-			Mitigation:     mitigation,
+			Mitigation:     string(enrichment.Mitigation),
 			Classification: enrichment.Classification,
 		}
-		// Send with file
-		err = bot.SendAlertWithFile(guildChannels, embed, reader, fileName, alertJSON, enrichData)
+
+		_ = bot.SendAlertWithFile(guildChannels, embed, reader, fileName, alertJSON, enrichData)
 	}
 }
 
