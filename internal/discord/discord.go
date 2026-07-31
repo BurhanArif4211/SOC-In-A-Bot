@@ -1,7 +1,9 @@
 package discord
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"log/slog"
 
 	"github.com/bwmarrin/discordgo"
@@ -70,7 +72,39 @@ func (b *Bot) SendAlert(guildID string, embed *discordgo.MessageEmbed, rawAlert 
 	}
 	return nil
 }
+func (b *Bot) SendAlertWithFile(channelsMap map[string][]string, embed *discordgo.MessageEmbed, fileReader io.Reader, fileName, alertJSON string, enrichment *EnrichmentData) error {
+	for guildID, channels := range channelsMap {
+		for _, ch := range channels {
+			// Prepare the file attachment
+			data, err := io.ReadAll(fileReader)
+			if err != nil {
+				slog.Error("failed to read file data", "error", err)
+				continue
+			}
+			// Re-create reader for each send
+			fileReader = bytes.NewReader(data) // reset reader
 
+			msg, err := b.Session.ChannelMessageSendComplex(ch, &discordgo.MessageSend{
+				Embed: embed,
+				Files: []*discordgo.File{
+					{
+						Name:   fileName,
+						Reader: fileReader,
+					},
+				},
+			})
+			if err != nil {
+				slog.Error("failed to send alert with file", "channel", ch, "error", err)
+				continue
+			}
+			// Log to DB
+			if b.db != nil {
+				_ = b.db.LogAlert(guildID, ch, msg.ID, alertJSON, enrichment.Summary, enrichment.Mitigation, enrichment.Classification)
+			}
+		}
+	}
+	return nil
+}
 func (b *Bot) handleSetAlertChannel(s *discordgo.Session, i *discordgo.InteractionCreate) {
 	// Only allow admins (or you can check permissions)
 	err := b.db.SetAlertChannel(i.GuildID, i.ChannelID)
