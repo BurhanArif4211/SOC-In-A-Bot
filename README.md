@@ -4,7 +4,9 @@ An LLM powered Discord bot that enriches SIEM alert data with additional insight
 
 ![ bot output on discord 1 ](https://github.com/BurhanArif4211/soc-in-a-bot/raw/main/img/img2.png)
 ![ bot output on discord 2 ](https://github.com/BurhanArif4211/soc-in-a-bot/raw/main/img/img1.png)
-
+# Contributors
+- @burhanarif4211 ( Burhan Arif )
+- @theCyberThrone ( Farzan Salmani )
 # Basic Purpose:
 - The bot lives on a Private server we are trying to monitor and protect.
 - Triggers whenever a Security Event is reported by SIEM/IDS ([suricata](https://github.com/OISF/suricata) in this case).
